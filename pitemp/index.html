@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pi Temp Monitor</title>
+<style>
+  :root {
+    --bg: #0b0f17; --panel: #121826; --panel2: #171f30; --line: #24304a;
+    --text: #e8edf7; --muted: #8a97b2;
+    --cool: #38bdf8; --ok: #22c55e; --warm: #f59e0b; --hot: #ef4444;
+    --accent: var(--ok);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: radial-gradient(1200px 600px at 20% -10%, #16213a 0%, var(--bg) 55%);
+    color: var(--text); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; flex-direction: column; padding: 16px; gap: 14px; min-height: 100vh;
+  }
+  header { display: flex; align-items: center; gap: 10px; }
+  header h1 { font-size: 15px; font-weight: 600; margin: 0; letter-spacing: .3px; }
+  .live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin-left: auto; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 0 var(--ok); animation: pulse 2s infinite; }
+  .dot.off { background: var(--hot); animation: none; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(34,197,94,.6);} 70% { box-shadow: 0 0 0 8px rgba(34,197,94,0);} 100% { box-shadow: 0 0 0 0 rgba(34,197,94,0);} }
+  .demo { display: none; font-size: 11px; padding: 2px 8px; border-radius: 99px; background: #3b2a0a; color: var(--warm); }
+
+  .top { display: grid; grid-template-columns: 220px 1fr; gap: 14px; }
+  .card { background: linear-gradient(180deg, var(--panel2), var(--panel)); border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
+
+  .hero { display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative; }
+  .gauge { width: 180px; height: 180px; }
+  .gauge-text { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -58%); text-align: center; }
+  .temp { font-size: 38px; font-weight: 700; letter-spacing: -1px; color: var(--accent); text-shadow: 0 0 24px color-mix(in srgb, var(--accent) 55%, transparent); transition: color .6s; }
+  .temp small { font-size: 16px; font-weight: 600; }
+  .status { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 1.2px; color: var(--accent); }
+  .trend { font-size: 12px; color: var(--muted); margin-top: 6px; }
+
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .stat { background: #0e1422; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+  .stat .k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .8px; }
+  .stat .v { font-size: 22px; font-weight: 650; margin-top: 2px; }
+  .stat .v small { font-size: 12px; color: var(--muted); font-weight: 500; }
+  .health { margin-top: 10px; font-size: 12px; padding: 8px 10px; border-radius: 10px; background: #0e2016; color: #86efac; border: 1px solid #14532d; }
+  .health.bad { background: #2a0f0f; color: #fca5a5; border-color: #7f1d1d; }
+
+  .chart-card { flex: 1; display: flex; flex-direction: column; min-height: 260px; }
+  .chart-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .chart-head h2 { font-size: 13px; margin: 0; font-weight: 600; color: var(--muted); }
+  .seg { margin-left: auto; display: flex; background: #0e1422; border: 1px solid var(--line); border-radius: 10px; padding: 2px; }
+  .seg button { background: none; border: 0; color: var(--muted); font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 8px; cursor: pointer; }
+  .seg button.on { background: var(--line); color: var(--text); }
+  .chart-wrap { position: relative; flex: 1; min-height: 200px; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .load-wrap { position: relative; height: 70px; margin-top: 10px; }
+  .legend { display: flex; gap: 14px; font-size: 11px; color: var(--muted); margin-top: 8px; flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+
+  @media (max-width: 640px) {
+    .top { grid-template-columns: 1fr; }
+    .stats { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+<header>
+  <span style="font-size:18px">🌡️</span>
+  <h1>Raspberry Pi CPU Monitor</h1>
+  <span class="demo" id="demo">DEMO DATA</span>
+  <span class="live"><span class="dot" id="dot"></span><span id="liveText">Live · every 2s</span></span>
+</header>
+
+<section class="top">
+  <div class="card hero">
+    <svg class="gauge" viewBox="0 0 200 200" aria-hidden="true">
+      <defs>
+        <linearGradient id="g" x1="0" y1="1" x2="1" y2="0">
+          <stop offset="0" stop-color="#38bdf8"/><stop offset=".45" stop-color="#22c55e"/>
+          <stop offset=".75" stop-color="#f59e0b"/><stop offset="1" stop-color="#ef4444"/>
+        </linearGradient>
+      </defs>
+      <circle cx="100" cy="100" r="82" fill="none" stroke="#1d2740" stroke-width="14"
+              stroke-dasharray="386 515" transform="rotate(135 100 100)" stroke-linecap="round"/>
+      <circle id="arc" cx="100" cy="100" r="82" fill="none" stroke="url(#g)" stroke-width="14"
+              stroke-dasharray="0 515" transform="rotate(135 100 100)" stroke-linecap="round"
+              style="transition: stroke-dasharray .8s ease"/>
+    </svg>
+    <div class="gauge-text">
+      <div class="temp" id="temp">--<small>°C</small></div>
+      <div class="status" id="status">Connecting</div>
+    </div>
+    <div class="trend" id="trend">&nbsp;</div>
+  </div>
+
+  <div class="card">
+    <div class="stats">
+      <div class="stat"><div class="k">Min</div><div class="v" id="min">--</div></div>
+      <div class="stat"><div class="k">Average</div><div class="v" id="avg">--</div></div>
+      <div class="stat"><div class="k">Peak</div><div class="v" id="max">--</div></div>
+      <div class="stat"><div class="k">CPU load</div><div class="v" id="load">--</div></div>
+      <div class="stat"><div class="k">Clock speed</div><div class="v" id="freq">--</div></div>
+      <div class="stat"><div class="k">Uptime</div><div class="v" id="uptime">--</div></div>
+    </div>
+    <div class="health" id="health">Checking throttling…</div>
+  </div>
+</section>
+
+<section class="card chart-card">
+  <div class="chart-head">
+    <h2>Temperature</h2>
+    <div class="seg" id="range">
+      <button data-s="120">2 min</button>
+      <button data-s="300" class="on">5 min</button>
+      <button data-s="900">15 min</button>
+    </div>
+  </div>
+  <div class="chart-wrap"><canvas id="chart"></canvas></div>
+  <div class="chart-head" style="margin:12px 0 0"><h2>CPU load</h2></div>
+  <div class="load-wrap"><canvas id="loadChart"></canvas></div>
+  <div class="legend">
+    <span><i style="background:var(--cool)"></i>Cool &lt;45°C</span>
+    <span><i style="background:var(--ok)"></i>Normal 45–60°C</span>
+    <span><i style="background:var(--warm)"></i>Warm 60–80°C</span>
+    <span><i style="background:var(--hot)"></i>Hot 80°C+ (Pi slows itself down)</span>
+  </div>
+</section>
+
+<script>
+const POLL_MS = 2000, KEEP_S = 900;
+const history = [];               // {t, temp, load}
+let rangeS = 300, failures = 0;
+try { rangeS = +localStorage.getItem('range') || 300; } catch (e) {}
+
+const $ = id => document.getElementById(id);
+const ZONES = [
+  { max: 45, name: 'Cool', color: '#38bdf8' },
+  { max: 60, name: 'Normal', color: '#22c55e' },
+  { max: 80, name: 'Warm', color: '#f59e0b' },
+  { max: 999, name: 'Hot', color: '#ef4444' },
+];
+const zone = t => ZONES.find(z => t < z.max);
+
+// Range buttons
+document.querySelectorAll('#range button').forEach(b => {
+  b.classList.toggle('on', +b.dataset.s === rangeS);
+  b.onclick = () => {
+    rangeS = +b.dataset.s;
+    try { localStorage.setItem('range', rangeS); } catch (e) {}
+    document.querySelectorAll('#range button').forEach(x => x.classList.toggle('on', x === b));
+    draw();
+  };
+});
+
+function fmtUptime(s) {
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return d ? `${d}<small>d</small> ${h}<small>h</small>` : `${h}<small>h</small> ${m}<small>m</small>`;
+}
+
+function setupCanvas(c) {
+  const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  c.width = Math.max(1, r.width * dpr); c.height = Math.max(1, r.height * dpr);
+  const ctx = c.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w: r.width, h: r.height };
+}
+
+function smoothPath(ctx, pts) {
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) {
+    const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], mx = (x0 + x1) / 2;
+    ctx.bezierCurveTo(mx, y0, mx, y1, x1, y1);
+  }
+}
+
+function drawTemp() {
+  const { ctx, w, h } = setupCanvas($('chart'));
+  const pad = { l: 38, r: 12, t: 10, b: 22 };
+  const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+  const now = history.length ? history[history.length - 1].t : Date.now() / 1000;
+  const data = history.filter(p => p.t >= now - rangeS);
+  const temps = data.map(p => p.temp);
+  const lo = Math.min(30, ...temps.map(t => Math.floor(t / 5) * 5 - 5));
+  const hi = Math.max(85, ...temps.map(t => Math.ceil(t / 5) * 5 + 5));
+  const x = t => pad.l + pw * (1 - (now - t) / rangeS);
+  const y = v => pad.t + ph * (1 - (v - lo) / (hi - lo));
+
+  // Zone bands
+  [[lo, 45, 'rgba(56,189,248,.05)'], [45, 60, 'rgba(34,197,94,.05)'], [60, 80, 'rgba(245,158,11,.06)'], [80, hi, 'rgba(239,68,68,.08)']]
+    .forEach(([a, b, c]) => { if (b > lo && a < hi) { ctx.fillStyle = c; ctx.fillRect(pad.l, y(Math.min(b, hi)), pw, y(Math.max(a, lo)) - y(Math.min(b, hi))); } });
+
+  // Grid + labels
+  ctx.font = '11px system-ui, sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  for (let v = Math.ceil(lo / 10) * 10; v <= hi; v += 10) {
+    ctx.strokeStyle = '#1c2640'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(pad.l, y(v)); ctx.lineTo(w - pad.r, y(v)); ctx.stroke();
+    ctx.fillStyle = '#6b7896'; ctx.fillText(v + '°', pad.l - 6, y(v));
+  }
+  // Threshold lines
+  [[60, '#f59e0b'], [80, '#ef4444']].forEach(([v, c]) => {
+    ctx.setLineDash([5, 5]); ctx.strokeStyle = c + '99'; ctx.beginPath(); ctx.moveTo(pad.l, y(v)); ctx.lineTo(w - pad.r, y(v)); ctx.stroke(); ctx.setLineDash([]);
+  });
+  // Time labels
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillStyle = '#6b7896';
+  const step = rangeS <= 120 ? 30 : rangeS <= 300 ? 60 : 300;
+  for (let s = 0; s <= rangeS; s += step) ctx.fillText(s ? `-${s >= 60 ? s / 60 + 'm' : s + 's'}` : 'now', x(now - s), h - pad.b + 6);
+
+  if (data.length < 2) {
+    ctx.fillStyle = '#6b7896'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('Collecting readings…', pad.l + pw / 2, pad.t + ph / 2); return;
+  }
+  const pts = data.map(p => [x(p.t), y(p.temp)]);
+
+  // Colour gradient mapped to temperature
+  const grad = ctx.createLinearGradient(0, y(lo), 0, y(hi));
+  const stop = v => Math.min(1, Math.max(0, (v - lo) / (hi - lo)));
+  grad.addColorStop(stop(35), '#38bdf8'); grad.addColorStop(stop(52), '#22c55e');
+  grad.addColorStop(stop(68), '#f59e0b'); grad.addColorStop(stop(82), '#ef4444');
+
+  // Area fill
+  const fill = ctx.createLinearGradient(0, pad.t, 0, pad.t + ph);
+  const c = zone(temps[temps.length - 1]).color;
+  fill.addColorStop(0, c + '55'); fill.addColorStop(1, c + '00');
+  ctx.beginPath(); smoothPath(ctx, pts);
+  ctx.lineTo(pts[pts.length - 1][0], pad.t + ph); ctx.lineTo(pts[0][0], pad.t + ph); ctx.closePath();
+  ctx.fillStyle = fill; ctx.fill();
+
+  // Glowing line
+  ctx.save(); ctx.shadowColor = c; ctx.shadowBlur = 14;
+  ctx.beginPath(); smoothPath(ctx, pts); ctx.strokeStyle = grad; ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.stroke(); ctx.restore();
+
+  // Peak marker
+  const peakI = temps.indexOf(Math.max(...temps));
+  const [px, py] = pts[peakI];
+  ctx.fillStyle = '#e8edf7'; ctx.font = '600 11px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+  ctx.fillText(`peak ${temps[peakI].toFixed(1)}°`, Math.min(Math.max(px, pad.l + 30), w - pad.r - 30), py - 8);
+  ctx.beginPath(); ctx.arc(px, py, 3, 0, 7); ctx.fill();
+
+  // Latest point
+  const [lx, ly] = pts[pts.length - 1];
+  ctx.beginPath(); ctx.arc(lx, ly, 9, 0, 7); ctx.fillStyle = c + '33'; ctx.fill();
+  ctx.beginPath(); ctx.arc(lx, ly, 4.5, 0, 7); ctx.fillStyle = c; ctx.fill();
+}
+
+function drawLoad() {
+  const { ctx, w, h } = setupCanvas($('loadChart'));
+  const pad = { l: 38, r: 12, t: 4, b: 4 }, pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+  const now = history.length ? history[history.length - 1].t : 0;
+  const data = history.filter(p => p.t >= now - rangeS);
+  ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = '#6b7896'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  ctx.fillText('100%', pad.l - 6, pad.t + 6); ctx.fillText('0%', pad.l - 6, pad.t + ph - 4);
+  if (!data.length) return;
+  const bw = Math.max(1.5, pw / (rangeS / 2) - 1);
+  data.forEach(p => {
+    const bx = pad.l + pw * (1 - (now - p.t) / rangeS), bh = Math.max(1, ph * p.load / 100);
+    const g = ctx.createLinearGradient(0, pad.t + ph - bh, 0, pad.t + ph);
+    g.addColorStop(0, '#a78bfa'); g.addColorStop(1, '#6366f133');
+    ctx.fillStyle = g; ctx.fillRect(bx - bw, pad.t + ph - bh, bw, bh);
+  });
+}
+
+function draw() { drawTemp(); drawLoad(); }
+
+function update(s) {
+  history.push({ t: s.time, temp: s.temp, load: s.load });
+  while (history.length && history[0].t < s.time - KEEP_S) history.shift();
+
+  const z = zone(s.temp);
+  document.documentElement.style.setProperty('--accent', z.color);
+  $('temp').innerHTML = `${s.temp.toFixed(1)}<small>°C</small>`;
+  $('status').textContent = z.name;
+  $('demo').style.display = s.demo ? 'inline-block' : 'none';
+  // Gauge: 25°C .. 90°C across the 270° arc (386 units long)
+  const frac = Math.min(1, Math.max(0, (s.temp - 25) / 65));
+  $('arc').setAttribute('stroke-dasharray', `${(386 * frac).toFixed(1)} 515`);
+
+  const recent = history.filter(p => p.t >= s.time - rangeS).map(p => p.temp);
+  const avg = recent.reduce((a, b) => a + b, 0) / recent.length;
+  $('min').innerHTML = `${Math.min(...recent).toFixed(1)}<small>°C</small>`;
+  $('avg').innerHTML = `${avg.toFixed(1)}<small>°C</small>`;
+  $('max').innerHTML = `${Math.max(...recent).toFixed(1)}<small>°C</small>`;
+  $('load').innerHTML = `${Math.round(s.load)}<small>%</small>`;
+  $('freq').innerHTML = s.freq_mhz ? `${(s.freq_mhz / 1000).toFixed(1)}<small>GHz</small>` : '--';
+  $('uptime').innerHTML = fmtUptime(s.uptime_s);
+
+  // Trend over the last ~30 seconds
+  const back = history.filter(p => p.t >= s.time - 30);
+  if (back.length > 3) {
+    const d = s.temp - back[0].temp;
+    $('trend').textContent = Math.abs(d) < 0.5 ? '→ Steady' : d > 0 ? `↑ Rising ${d.toFixed(1)}° in 30s` : `↓ Cooling ${(-d).toFixed(1)}° in 30s`;
+  }
+
+  const h = $('health');
+  if (s.throttled === null || s.throttled === undefined) {
+    h.className = 'health'; h.textContent = 'Throttle check unavailable (vcgencmd not found)';
+  } else if (s.throttle_messages.length) {
+    h.className = 'health bad'; h.textContent = '⚠️ ' + s.throttle_messages.join(' · ');
+  } else {
+    h.className = 'health'; h.textContent = '✅ No throttling or under-voltage since boot';
+  }
+  draw();
+}
+
+async function poll() {
+  try {
+    const r = await fetch('/api/stats', { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status);
+    update(await r.json());
+    failures = 0; $('dot').classList.remove('off'); $('liveText').textContent = 'Live · every 2s';
+  } catch (e) {
+    failures++; $('dot').classList.add('off'); $('liveText').textContent = 'Reconnecting…';
+  }
+  setTimeout(poll, POLL_MS);
+}
+
+window.addEventListener('resize', draw);
+poll();
+</script>
+</body>
+</html>
